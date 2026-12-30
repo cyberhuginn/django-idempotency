@@ -18,4 +18,3 @@ Early development.
 ## License
 
 MIT
-EOF
