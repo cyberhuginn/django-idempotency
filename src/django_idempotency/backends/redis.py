@@ -26,8 +26,9 @@ class RedisStore:
 
     @classmethod
     def from_url(cls, url: str) -> "RedisStore":
-        return cls(Redis.from_url(url, decode_responses=False, socket_timeout=5,
-                                  socket_connect_timeout=5))
+        return cls(
+            Redis.from_url(url, decode_responses=False, socket_timeout=5, socket_connect_timeout=5)
+        )
 
     def claim(self, key: str, pending: bytes, ttl: int) -> bytes | None:
         try:

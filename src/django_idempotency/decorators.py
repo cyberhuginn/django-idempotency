@@ -23,10 +23,19 @@ logger = logging.getLogger(__name__)
 _KEY = re.compile(r"[!-~]{1,255}\Z")
 _METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # Responses with connection-specific headers cannot be safely replayed.
-_NON_REPLAYABLE_HEADERS = frozenset({
-    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-    "te", "trailer", "transfer-encoding", "upgrade", "set-cookie",
-})
+_NON_REPLAYABLE_HEADERS = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "set-cookie",
+    }
+)
 
 
 def _json(value: object) -> bytes:
@@ -62,26 +71,40 @@ def _error(status: int, code: str) -> JsonResponse:
     return response
 
 
-def idempotent(view=None, *, store: Store | None = None,
-               scope: Callable | None = None, ttl: int = 86400,
-               max_request_bytes: int = 1024 * 1024,
-               max_response_bytes: int = 1024 * 1024,
-               methods: frozenset[str] = _METHODS,
-               fingerprint_headers: tuple[str, ...] = (
-                   "Content-Type", "Content-Encoding", "Accept", "Accept-Encoding"),
-               using: str = "default"):
+def idempotent(
+    view=None,
+    *,
+    store: Store | None = None,
+    scope: Callable | None = None,
+    ttl: int = 86400,
+    max_request_bytes: int = 1024 * 1024,
+    max_response_bytes: int = 1024 * 1024,
+    methods: frozenset[str] = _METHODS,
+    fingerprint_headers: tuple[str, ...] = (
+        "Content-Type",
+        "Content-Encoding",
+        "Accept",
+        "Accept-Encoding",
+    ),
+    using: str = "default",
+):
     """Protect a sync view or DRF handler using the Idempotency-Key header."""
-    for name, value in (("ttl", ttl), ("max_request_bytes", max_request_bytes),
-                        ("max_response_bytes", max_response_bytes)):
+    for name, value in (
+        ("ttl", ttl),
+        ("max_request_bytes", max_request_bytes),
+        ("max_response_bytes", max_response_bytes),
+    ):
         if type(value) is not int or value <= 0:
             raise ValueError(f"{name} must be a positive integer")
     methods = frozenset(methods)
-    if not methods or any(not isinstance(m, str) or not m.isalpha() or m != m.upper()
-                          for m in methods):
+    if not methods or any(
+        not isinstance(m, str) or not m.isalpha() or m != m.upper() for m in methods
+    ):
         raise ValueError("methods must contain uppercase HTTP method names")
     header_names = tuple(name.lower() for name in fingerprint_headers)
-    if not header_names or any(not re.fullmatch(r"[a-z0-9!#$%&'*+.^_`|~-]+", name)
-                               for name in header_names):
+    if not header_names or any(
+        not re.fullmatch(r"[a-z0-9!#$%&'*+.^_`|~-]+", name) for name in header_names
+    ):
         raise ValueError("fingerprint_headers must contain valid HTTP header names")
     if len(set(header_names)) != len(header_names):
         raise ValueError("fingerprint_headers must not contain duplicates")
@@ -119,13 +142,20 @@ def idempotent(view=None, *, store: Store | None = None,
                 return _error(400, "request_body_unavailable")
             if len(body) > max_request_bytes:
                 return _error(413, "request_too_large")
-            fingerprint = _hash(_json([
-                request.method, request.get_full_path(),
-                [(name, request.headers.get(name, "")) for name in header_names], _hash(body),
-            ]))
+            fingerprint = _hash(
+                _json(
+                    [
+                        request.method,
+                        request.get_full_path(),
+                        [(name, request.headers.get(name, "")) for name in header_names],
+                        _hash(body),
+                    ]
+                )
+            )
             storage_key = "django-idempotency:v1:" + _hash(_json([identity, key]))
-            pending = _json({"state": "pending", "fingerprint": fingerprint,
-                             "owner": secrets.token_hex(16)})
+            pending = _json(
+                {"state": "pending", "fingerprint": fingerprint, "owner": secrets.token_hex(16)}
+            )
             backend = store if store is not None else _default_store()
             try:
                 existing = backend.claim(storage_key, pending, ttl)
@@ -140,8 +170,9 @@ def idempotent(view=None, *, store: Store | None = None,
                         return _error(409, "idempotency_in_progress")
                     if record["state"] != "complete":
                         raise ValueError("invalid state")
-                    response = HttpResponse(base64.b64decode(record["body"], validate=True),
-                                            status=record["status"])
+                    response = HttpResponse(
+                        base64.b64decode(record["body"], validate=True), status=record["status"]
+                    )
                     for name, value in record["headers"]:
                         response[name] = value
                     response["Idempotency-Replayed"] = "true"
@@ -152,24 +183,35 @@ def idempotent(view=None, *, store: Store | None = None,
             # An exception leaves the pending record in place. The operation may
             # already have committed side effects, so automatic retry is unsafe.
             response = func(request, *args, **kwargs)
+
             def save_response(response):
                 if response.streaming or response.status_code >= 500 or response.cookies:
                     return response
                 if len(response.content) > max_response_bytes:
                     return response
-                vary = {part.strip().lower() for part in response.get("Vary", "").split(",")
-                        if part.strip()}
+                vary = {
+                    part.strip().lower()
+                    for part in response.get("Vary", "").split(",")
+                    if part.strip()
+                }
                 if not vary <= set(header_names):
                     return response
                 headers = list(response.items())
                 if any(name.lower() in _NON_REPLAYABLE_HEADERS for name, _ in headers):
                     return response
-                result = _json({"state": "complete", "fingerprint": fingerprint,
-                                "status": response.status_code, "headers": headers,
-                                "body": base64.b64encode(response.content).decode()})
+                result = _json(
+                    {
+                        "state": "complete",
+                        "fingerprint": fingerprint,
+                        "status": response.status_code,
+                        "headers": headers,
+                        "body": base64.b64encode(response.content).decode(),
+                    }
+                )
                 # ATOMIC_REQUESTS or an outer atomic block may still roll back.
                 # Publish only after the selected database transaction commits.
                 if transaction.get_connection(using).in_atomic_block:
+
                     def publish_after_commit():
                         try:
                             if not backend.complete(storage_key, pending, result, ttl):

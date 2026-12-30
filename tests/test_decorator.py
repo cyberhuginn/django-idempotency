@@ -26,8 +26,9 @@ def make_request(factory, body=b'{"amount":1}', key="abc", user_id=1, path="/pay
     if key is not None:
         headers["HTTP_IDEMPOTENCY_KEY"] = key
     request = factory.post(path, data=body, content_type="application/json", **headers)
-    request.user = SimpleNamespace(is_authenticated=True, pk=user_id,
-                                   _meta=SimpleNamespace(label_lower="auth.user"))
+    request.user = SimpleNamespace(
+        is_authenticated=True, pk=user_id, _meta=SimpleNamespace(label_lower="auth.user")
+    )
     return request
 
 
@@ -37,7 +38,9 @@ def test_replay_and_conflict(store, request_factory):
     @idempotent(store=store)
     def view(request):
         calls.append(1)
-        return HttpResponse(b"created", status=201, headers={"Location": "/receipt/1", "X-Receipt": "1"})
+        return HttpResponse(
+            b"created", status=201, headers={"Location": "/receipt/1", "X-Receipt": "1"}
+        )
 
     first = view(make_request(request_factory))
     replay = view(make_request(request_factory))
@@ -111,8 +114,9 @@ def test_unreplayable_responses_keep_pending(store, request_factory, kind):
     def view(request):
         if kind == "stream":
             return StreamingHttpResponse(iter([b"ok"]))
-        response = HttpResponse("big" if kind == "large" else "ok",
-                                status=500 if kind == "server_error" else 200)
+        response = HttpResponse(
+            "big" if kind == "large" else "ok", status=500 if kind == "server_error" else 200
+        )
         if kind == "cookie":
             response.set_cookie("session", "secret")
         if kind == "vary":
@@ -164,8 +168,11 @@ def test_async_rejected():
 
 
 def test_custom_fingerprint_header(store, request_factory):
-    view = idempotent(lambda request: HttpResponse("ok", headers={"Vary": "X-Mode"}),
-                      store=store, fingerprint_headers=("X-Mode",))
+    view = idempotent(
+        lambda request: HttpResponse("ok", headers={"Vary": "X-Mode"}),
+        store=store,
+        fingerprint_headers=("X-Mode",),
+    )
     first = make_request(request_factory)
     first.META["HTTP_X_MODE"] = "a"
     assert view(first).status_code == 200

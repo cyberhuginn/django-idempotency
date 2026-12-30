@@ -13,8 +13,10 @@ classifiers = [
     "Framework :: Django",
     "Framework :: Django :: 5.2",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Internet :: WWW/HTTP",
 ]
 
@@ -32,8 +34,9 @@ test = [
     "pytest-django>=4.9,<5",
 ]
 dev = [
-    "ruff>=0.11",
+    "ruff==0.17.8",
     "coverage[toml]>=7.6",
+    "build>=1.2",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -44,3 +47,18 @@ pythonpath = ["."]
 DJANGO_SETTINGS_MODULE = "tests.settings"
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.coverage.run]
+source = ["django_idempotency"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 85

@@ -14,8 +14,9 @@ def test_publish_waits_for_commit():
     factory = RequestFactory()
 
     def request():
-        return factory.post("/pay", data=b"{}", content_type="application/json",
-                            HTTP_IDEMPOTENCY_KEY="key")
+        return factory.post(
+            "/pay", data=b"{}", content_type="application/json", HTTP_IDEMPOTENCY_KEY="key"
+        )
 
     with transaction.atomic():
         assert view(request()).status_code == 200

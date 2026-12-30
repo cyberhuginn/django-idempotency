@@ -20,12 +20,12 @@ def test_drf_render_and_replay():
             return Response({"id": 42}, status=201)
 
     factory = APIRequestFactory()
-    user = SimpleNamespace(is_authenticated=True, pk=1,
-                           _meta=SimpleNamespace(label_lower="auth.user"))
+    user = SimpleNamespace(
+        is_authenticated=True, pk=1, _meta=SimpleNamespace(label_lower="auth.user")
+    )
 
     def invoke():
-        request = factory.post("/pay", {"amount": 1}, format="json",
-                               HTTP_IDEMPOTENCY_KEY="abc")
+        request = factory.post("/pay", {"amount": 1}, format="json", HTTP_IDEMPOTENCY_KEY="abc")
         force_authenticate(request, user=user)
         response = Payment.as_view()(request)
         if hasattr(response, "render"):
