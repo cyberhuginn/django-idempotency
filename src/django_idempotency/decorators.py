@@ -4,6 +4,7 @@ import base64
 import hashlib
 import inspect
 import json
+import logging
 import re
 import secrets
 from collections.abc import Callable
@@ -11,10 +12,13 @@ from functools import lru_cache, wraps
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, RequestDataTooBig
+from django.db import transaction
 from django.http import HttpResponse, JsonResponse, RawPostDataException
 
 from .backends.base import StorageError, Store
 from .backends.redis import RedisStore
+
+logger = logging.getLogger(__name__)
 
 _KEY = re.compile(r"[!-~]{1,255}\Z")
 _METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -59,7 +63,9 @@ def idempotent(view=None, *, store: Store | None = None,
                scope: Callable | None = None, ttl: int = 86400,
                max_request_bytes: int = 1024 * 1024,
                max_response_bytes: int = 1024 * 1024,
-               methods: frozenset[str] = _METHODS):
+               methods: frozenset[str] = _METHODS,
+               fingerprint_headers: tuple[str, ...] = ("Content-Type", "Content-Encoding", "Accept"),
+               using: str = "default"):
     """Protect a sync view or DRF handler using the Idempotency-Key header."""
     for name, value in (("ttl", ttl), ("max_request_bytes", max_request_bytes),
                         ("max_response_bytes", max_response_bytes)):
@@ -69,6 +75,12 @@ def idempotent(view=None, *, store: Store | None = None,
     if not methods or any(not isinstance(m, str) or not m.isalpha() or m != m.upper()
                           for m in methods):
         raise ValueError("methods must contain uppercase HTTP method names")
+    header_names = tuple(name.lower() for name in fingerprint_headers)
+    if not header_names or any(not re.fullmatch(r"[a-z0-9!#$%&'*+.^_`|~-]+", name)
+                               for name in header_names):
+        raise ValueError("fingerprint_headers must contain valid HTTP header names")
+    if len(set(header_names)) != len(header_names):
+        raise ValueError("fingerprint_headers must not contain duplicates")
     scope_func = scope or authenticated_scope
 
     def decorate(func):
@@ -103,9 +115,10 @@ def idempotent(view=None, *, store: Store | None = None,
                 return _error(400, "request_body_unavailable")
             if len(body) > max_request_bytes:
                 return _error(413, "request_too_large")
-            fingerprint = _hash(_json([request.method, request.get_full_path(),
-                                      request.headers.get("Content-Type", ""),
-                                      request.headers.get("Accept", ""), _hash(body)]))
+            fingerprint = _hash(_json([
+                request.method, request.get_full_path(),
+                [(name, request.headers.get(name, "")) for name in header_names], _hash(body),
+            ]))
             storage_key = "django-idempotency:v1:" + _hash(_json([identity, key]))
             pending = _json({"state": "pending", "fingerprint": fingerprint,
                              "owner": secrets.token_hex(16)})
@@ -142,13 +155,25 @@ def idempotent(view=None, *, store: Store | None = None,
                     return response
                 vary = {part.strip().lower() for part in response.get("Vary", "").split(",")
                         if part.strip()}
-                if not vary <= {"accept", "content-type"}:
+                if not vary <= set(header_names):
                     return response
                 headers = [(name, value) for name, value in response.items()
                            if name.lower() in _HEADERS]
                 result = _json({"state": "complete", "fingerprint": fingerprint,
                                 "status": response.status_code, "headers": headers,
                                 "body": base64.b64encode(response.content).decode()})
+                # ATOMIC_REQUESTS or an outer atomic block may still roll back.
+                # Publish only after the selected database transaction commits.
+                if transaction.get_connection(using).in_atomic_block:
+                    def publish_after_commit():
+                        try:
+                            if not backend.complete(storage_key, pending, result, ttl):
+                                logger.error("Idempotency ownership lost after database commit")
+                        except StorageError:
+                            logger.exception("Idempotency store unavailable after database commit")
+
+                    transaction.on_commit(publish_after_commit, using=using)
+                    return response
                 try:
                     if not backend.complete(storage_key, pending, result, ttl):
                         return _error(503, "idempotency_ownership_lost")
