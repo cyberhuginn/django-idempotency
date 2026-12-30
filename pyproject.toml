@@ -40,5 +40,7 @@ dev = [
 packages = ["src/django_idempotency"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
+DJANGO_SETTINGS_MODULE = "tests.settings"
 testpaths = ["tests"]
 addopts = "-ra"
