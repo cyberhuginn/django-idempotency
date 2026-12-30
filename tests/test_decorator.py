@@ -37,13 +37,14 @@ def test_replay_and_conflict(store, request_factory):
     @idempotent(store=store)
     def view(request):
         calls.append(1)
-        return HttpResponse(b"created", status=201, headers={"Location": "/receipt/1"})
+        return HttpResponse(b"created", status=201, headers={"Location": "/receipt/1", "X-Receipt": "1"})
 
     first = view(make_request(request_factory))
     replay = view(make_request(request_factory))
     assert first.status_code == replay.status_code == 201
     assert replay.content == b"created"
     assert replay["Location"] == "/receipt/1"
+    assert replay["X-Receipt"] == "1"
     assert replay["Idempotency-Replayed"] == "true"
     assert view(make_request(request_factory, body=b"other")).status_code == 409
     assert view(make_request(request_factory, path="/other")).status_code == 409
@@ -160,3 +161,17 @@ def test_async_rejected():
 
     with pytest.raises(TypeError):
         idempotent(view)
+
+
+def test_custom_fingerprint_header(store, request_factory):
+    view = idempotent(lambda request: HttpResponse("ok", headers={"Vary": "X-Mode"}),
+                      store=store, fingerprint_headers=("X-Mode",))
+    first = make_request(request_factory)
+    first.META["HTTP_X_MODE"] = "a"
+    assert view(first).status_code == 200
+    second = make_request(request_factory)
+    second.META["HTTP_X_MODE"] = "b"
+    assert view(second).status_code == 409
+    third = make_request(request_factory)
+    third.META["HTTP_X_MODE"] = "a"
+    assert view(third)["Idempotency-Replayed"] == "true"

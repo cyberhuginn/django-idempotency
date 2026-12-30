@@ -22,8 +22,11 @@ logger = logging.getLogger(__name__)
 
 _KEY = re.compile(r"[!-~]{1,255}\Z")
 _METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-_HEADERS = frozenset({"content-type", "content-language", "location", "etag",
-                      "cache-control", "vary", "last-modified"})
+# Responses with connection-specific headers cannot be safely replayed.
+_NON_REPLAYABLE_HEADERS = frozenset({
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailer", "transfer-encoding", "upgrade", "set-cookie",
+})
 
 
 def _json(value: object) -> bytes:
@@ -64,7 +67,8 @@ def idempotent(view=None, *, store: Store | None = None,
                max_request_bytes: int = 1024 * 1024,
                max_response_bytes: int = 1024 * 1024,
                methods: frozenset[str] = _METHODS,
-               fingerprint_headers: tuple[str, ...] = ("Content-Type", "Content-Encoding", "Accept"),
+               fingerprint_headers: tuple[str, ...] = (
+                   "Content-Type", "Content-Encoding", "Accept", "Accept-Encoding"),
                using: str = "default"):
     """Protect a sync view or DRF handler using the Idempotency-Key header."""
     for name, value in (("ttl", ttl), ("max_request_bytes", max_request_bytes),
@@ -157,8 +161,9 @@ def idempotent(view=None, *, store: Store | None = None,
                         if part.strip()}
                 if not vary <= set(header_names):
                     return response
-                headers = [(name, value) for name, value in response.items()
-                           if name.lower() in _HEADERS]
+                headers = list(response.items())
+                if any(name.lower() in _NON_REPLAYABLE_HEADERS for name, _ in headers):
+                    return response
                 result = _json({"state": "complete", "fingerprint": fingerprint,
                                 "status": response.status_code, "headers": headers,
                                 "body": base64.b64encode(response.content).decode()})
